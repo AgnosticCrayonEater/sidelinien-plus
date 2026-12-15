@@ -1,0 +1,33 @@
+# Local development instructions and private project documentation
+/AGENTS.md
+/docs/
+
+# Local development files and tool state
+node_modules/
+coverage/
+playwright-report/
+test-results/
+.cache/
+.tmp/
+tmp/
+*.log
+*.zip
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+.codex/
+.vscode/
+.idea/
+# Private fixtures, sessions and browser exports
+private/
+fixtures/private/
+fixtures/raw/
+browser-profile/
+*.har
+storage-state*.json
+cookies*.json
