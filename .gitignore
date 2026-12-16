@@ -31,3 +31,6 @@ browser-profile/
 *.har
 storage-state*.json
 cookies*.json
+
+# Generated DEV userscript (review separately for dev-dist)
+/dist/
