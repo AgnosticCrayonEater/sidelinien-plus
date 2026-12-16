@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sidelinien+ DEV
 // @namespace    https://sidelinien.dk/dev/
-// @version      0.14.13-dev.1
+// @version      0.14.13-dev.2
 // @description  Udviklingsversion til test af Sidelinien og Skakten
 // @author       UnaX (AgnosticCrayonEater)
 // @license      MIT
@@ -32,7 +32,7 @@
 
     const APP = {
         name: 'Sidelinien+ DEV',
-        version: '0.14.13-dev.1'
+        version: '0.14.13-dev.2'
     };
 
 
