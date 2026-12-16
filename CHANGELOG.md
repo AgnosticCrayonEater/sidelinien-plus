@@ -1,5 +1,10 @@
 # Versionshistorik
 
+## 0.14.13
+
+- Du kan læse videre i en forhåndsvisning, når Skakten opdateres, også hvis beskeden med linket forsvinder. Forhåndsvisningen husker, hvor langt du er rullet (#10).
+- Når fejlfinding er slået til, viser konsollen nu, hvor indlæsningen af et forumindlæg fejler. Nogle indlæg kan stadig ikke vises (#1).
+
 ## 0.14.12
 
 - Skakten tæller nu kun en ny besked én gang, selv om den vises flere gange i samme opdatering.

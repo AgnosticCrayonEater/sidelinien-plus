@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sidelinien+
 // @namespace    https://sidelinien.dk/
-// @version      0.14.12
+// @version      0.14.13
 // @description  Tilpasning af Sidelinien og Skakten
 // @author       UnaX (AgnosticCrayonEater)
 // @license      MIT
@@ -32,7 +32,7 @@
 
     const APP = {
         name: 'Sidelinien+',
-        version: '0.14.12'
+        version: '0.14.13'
     };
 
 
@@ -6260,7 +6260,10 @@ html.se-unified-header .se-header-measuring #toplinks > ul.isuser {flex-wrap:now
         template.innerHTML = html;
         const root = template.content;
         const message = target.postId ? root.querySelector(`#post_message_${target.postId}`) : root.querySelector('#posts [id^="post_message_"]');
-        if (!message) throw new Error('Indlægget kunne ikke findes.');
+        if (!message) {
+            log('Preview target missing', 'page contains posts', Boolean(root.querySelector('#posts [id^="post_message_"]')));
+            throw new Error('Indlægget kunne ikke findes.');
+        }
         const post = message.closest('.postbit, .postbitlegacy, .postcontainer, li[id^="post_"]') || message.parentElement;
         const text = (node) => node?.textContent.trim().replace(/\s+/g, ' ') || '';
         const title = (text(root.querySelector('#pagetitle .threadtitle, #pagetitle h1, h1.threadtitle')) || text(post.querySelector('.posttitle')) || 'Forumindlæg').replace(/^(?:Emner|Thread|Tråd):\s*/i, '');
@@ -6320,21 +6323,29 @@ html.se-unified-header .se-header-measuring #toplinks > ul.isuser {flex-wrap:now
         panel.id = 'se-post-preview'; panel.hidden = true;
         panel.setAttribute('aria-label', 'Forhåndsvisning af forumindlæg');
         document.body.append(panel);
-        let anchor = null, showTimer, hideTimer, controller, sequence = 0, originalTooltip = null;
+        let source = null, anchor = null, showTimer, hideTimer, controller, sequence = 0, originalTooltip = null;
         const cache = new Map();
         const enabled = () => settings.previewPosts && !detectSkaktTweaker();
         const findLink = node => node instanceof Element ? node.closest(`${SELECTORS.shoutbox} ${SELECTORS.message} ${SELECTORS.messageText} a[href]`) : null;
+        function bindAnchor(link) {
+            if (anchor && originalTooltip !== null && anchor.getAttribute('title') === '') anchor.setAttribute('title', originalTooltip);
+            anchor = link;
+            originalTooltip = link?.getAttribute('title') ?? null;
+            if (originalTooltip !== null) link.setAttribute('title', '');
+        }
         function close() {
             clearTimeout(showTimer); clearTimeout(hideTimer); ++sequence;
             controller?.abort(); controller = null;
-            if (anchor && originalTooltip !== null && anchor.getAttribute('title') === '') anchor.setAttribute('title', originalTooltip);
-            originalTooltip = null; anchor = null;
+            bindAnchor(null);
+            source = null;
             panel.hidden = true; panel.replaceChildren();
         }
         closePostPreview = close;
         function position() {
-            if (!anchor?.isConnected || panel.hidden) return;
-            const rect = anchor.getBoundingClientRect();
+            if (!source || panel.hidden) return;
+            // Keep the last reading position when a refresh moves or removes the row.
+            if (anchor?.isConnected && !source.displaced) source.rect = anchor.getBoundingClientRect();
+            const rect = source.rect;
             const margin = 8, gap = 2;
             const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
             const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
@@ -6360,8 +6371,8 @@ html.se-unified-header .se-header-measuring #toplinks > ul.isuser {flex-wrap:now
                 x = useRight ? rect.right + gap : rect.left - gap - panel.offsetWidth;
                 y = clamp(rect.top, margin, vh - panel.offsetHeight - margin);
             }
-            panel.style.left = `${x}px`;
-            panel.style.top = `${y}px`;
+            panel.style.left = `${clamp(x, margin, vw - panel.offsetWidth - margin)}px`;
+            panel.style.top = `${clamp(y, margin, vh - panel.offsetHeight - margin)}px`;
         }
         function draw(target, data, message) {
             panel.replaceChildren();
@@ -6379,26 +6390,38 @@ html.se-unified-header .se-header-measuring #toplinks > ul.isuser {flex-wrap:now
             const link = document.createElement('a'); link.href = target.href; link.textContent = 'Gå til indlæg'; link.target = '_blank'; link.rel = 'noopener noreferrer'; footer.append(link); panel.append(footer);
             panel.hidden = false; position();
         }
-        async function open(link, target) {
-            if (!enabled() || anchor !== link || !link.isConnected) return;
+        async function open() {
+            if (!enabled() || !anchor?.isConnected) { close(); return; }
+            const { target } = source;
+            source.rect = anchor.getBoundingClientRect();
             const current = ++sequence;
             const cached = cache.get(target.request);
             if (cached && Date.now() - cached.time < 120000) { draw(target, cached.data); return; }
             draw(target, null, 'Indlæser indlæg…');
-            if (anchor !== link || current !== sequence) return;
+            if (current !== sequence) return;
             const requestController = new AbortController(); controller = requestController;
             const timeout = setTimeout(() => requestController.abort(), 10000);
+            let stage = 'fetch';
             try {
                 const response = await fetch(target.request, { mode:'same-origin', credentials:'same-origin', signal:requestController.signal });
+                if (current !== sequence) return;
+                stage = 'response';
+                log('Preview response', response.status, 'redirected', response.redirected);
                 if (!response.ok || new URL(response.url).origin !== location.origin) throw new Error('Indlægget kunne ikke indlæses.');
+                stage = 'read/decode';
                 const html = decodePostPreview(await response.arrayBuffer(), response.headers.get('content-type') || '');
+                if (current !== sequence) return;
+                stage = 'extract';
                 const data = extractPostPreview(html, target);
+                stage = 'render';
                 if (current !== sequence || !enabled()) return;
                 cache.delete(target.request); cache.set(target.request, {time:Date.now(), data});
                 while (cache.size > 20) cache.delete(cache.keys().next().value);
                 draw(target, data);
             } catch {
-                if (current === sequence && enabled()) draw(target, null, 'Indlægget kunne ikke indlæses.');
+                if (current !== sequence || !enabled()) return;
+                log('Preview failed', requestController.signal.aborted ? 'timeout' : stage);
+                draw(target, null, 'Indlægget kunne ikke indlæses.');
             } finally { clearTimeout(timeout); if (controller === requestController) controller = null; }
         }
         function schedule(link) {
@@ -6407,29 +6430,56 @@ html.se-unified-header .se-header-measuring #toplinks > ul.isuser {flex-wrap:now
             if (!target) return;
             clearTimeout(hideTimer);
             if (anchor === link) return;
-            close(); anchor = link;
-            originalTooltip = link.getAttribute('title');
-            if (originalTooltip !== null) link.setAttribute('title', '');
-            showTimer = setTimeout(() => open(link, target), 500);
+            close();
+            source = { shoutId: link.closest(SELECTORS.message).dataset.shoutid, target };
+            bindAnchor(link);
+            showTimer = setTimeout(open, 500);
         }
         function leave() { if (panel.hidden) { close(); return; } clearTimeout(hideTimer); hideTimer = setTimeout(close, 250); }
         document.addEventListener('pointerover', event => {
-            if (event.pointerType === 'touch') return;
+            if (event.pointerType === 'touch' || source?.displaced) return;
             const link = findLink(event.target);
             if (link && !link.contains(event.relatedTarget)) schedule(link);
         });
+        // A refresh can put another link under a stationary pointer without a real exit.
+        document.addEventListener('pointermove', event => {
+            if (!source?.displaced || event.pointerType === 'touch') return;
+            source.displaced = false;
+            if (panel.contains(event.target) || anchor?.contains(event.target)) {
+                clearTimeout(hideTimer);
+                return;
+            }
+            leave();
+            schedule(findLink(event.target));
+        });
         document.addEventListener('pointerout', event => {
-            if (event.pointerType === 'touch') return;
+            if (event.pointerType === 'touch' || (source?.displaced && event.relatedTarget)) return;
             const link = findLink(event.target);
             if (link === anchor && link && !link.contains(event.relatedTarget) && !panel.contains(event.relatedTarget)) leave();
         });
         panel.addEventListener('pointerenter', () => clearTimeout(hideTimer));
         panel.addEventListener('pointerleave', event => { if (!anchor?.contains(event.relatedTarget)) leave(); });
-        document.addEventListener('keydown', event => { if (event.key === 'Escape' && anchor) close(); });
+        document.addEventListener('keydown', event => { if (event.key === 'Escape' && source) close(); });
         window.addEventListener('resize', position);
-        document.addEventListener('scroll', event => { if (!panel.contains(event.target) && anchor) close(); }, true);
-        const observer = new MutationObserver(() => { if (anchor && (!anchor.isConnected || !enabled())) close(); });
         const chat = document.querySelector(SELECTORS.shoutbox);
+        // Native refresh and the reversed popout can both adjust the frame scroll.
+        document.addEventListener('scroll', event => {
+            if (!source || panel.contains(event.target)) return;
+            if (chat?.contains(event.target) && event.target.matches(SELECTORS.frame)) return;
+            close();
+        }, true);
+        chat?.addEventListener('wheel', () => { if (source) close(); }, { passive: true });
+        const observer = new MutationObserver(() => {
+            if (!source) return;
+            if (!enabled()) { close(); return; }
+            if (anchor?.isConnected) return;
+            if (anchor) source.displaced = true;
+            const links = chat.querySelectorAll(`${SELECTORS.message} ${SELECTORS.messageText} a[href]`);
+            const replacement = Array.from(links).find(link =>
+                link.closest(SELECTORS.message).dataset.shoutid === source.shoutId &&
+                classifyPostPreview(link.href)?.request === source.target.request);
+            bindAnchor(replacement || null);
+        });
         if (chat) observer.observe(chat, {childList:true, subtree:true});
     }
 
